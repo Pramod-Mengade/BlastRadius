@@ -1,10 +1,10 @@
 CREATE TABLE IF NOT EXISTS scans (
-    id UUID PRIMARY KEY,
+                                     id CHAR(36) PRIMARY KEY,
     project VARCHAR(100) NOT NULL,
     status VARCHAR(16) NOT NULL,
-    created_at TIMESTAMP WITH TIME ZONE NOT NULL,
-    finished_at TIMESTAMP WITH TIME ZONE,
+    created_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    finished_at TIMESTAMP(6) NULL DEFAULT NULL,
     failure VARCHAR(64),
-    report TEXT
-);
-CREATE INDEX IF NOT EXISTS scans_history ON scans (created_at DESC, id);
+    report LONGTEXT,
+    INDEX scans_history (created_at DESC, id)
+    );
