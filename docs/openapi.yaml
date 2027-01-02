@@ -1,0 +1,215 @@
+openapi: 3.1.0
+info:
+  title: BlastRadius scan API
+  version: 1.0.0
+  description: Private single-operator API. Access requires a trusted network or authenticated gateway.
+servers:
+  - url: /api/v1
+paths:
+  /health:
+    get:
+      operationId: health
+      summary: Check application liveness
+      responses:
+        '200':
+          description: Service responds
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [application, status, version]
+                properties:
+                  application: {type: string}
+                  status: {type: string}
+                  version: {type: string}
+  /scans:
+    post:
+      operationId: submitScan
+      summary: Queue a configured project and authorize OSV queries
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [project, allowOsv]
+              properties:
+                project: {type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$'}
+                allowOsv: {type: boolean, const: true}
+            example: {project: jdbc-demo, allowOsv: true}
+      responses:
+        '202':
+          description: Queued
+          headers:
+            Location:
+              description: Poll this URL until terminal status
+              schema: {type: string}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Scan'}
+        '400': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+        '503': {$ref: '#/components/responses/Problem'}
+    get:
+      summary: List scan summaries, newest first
+      operationId: listScans
+      parameters:
+        - name: page
+          in: query
+          schema: {type: integer, minimum: 0, default: 0}
+        - name: size
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 100, default: 20}
+      responses:
+        '200':
+          description: Requested page
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Scan'}
+        '400': {$ref: '#/components/responses/Problem'}
+        '503': {$ref: '#/components/responses/Problem'}
+  /scans/{id}:
+    get:
+      summary: Read scan status
+      operationId: getScan
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+      responses:
+        '200':
+          description: Current scan status
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Scan'}
+        '400': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+        '503': {$ref: '#/components/responses/Problem'}
+  /scans/{id}/report:
+    get:
+      operationId: getReport
+      summary: Read a completed or partial report
+      parameters:
+        - {$ref: '#/components/parameters/Id'}
+      responses:
+        '200':
+          description: Stored report. Version 1 predates policy and comparison fields.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Report'}
+        '400': {$ref: '#/components/responses/Problem'}
+        '404': {$ref: '#/components/responses/Problem'}
+        '409': {$ref: '#/components/responses/Problem'}
+        '503': {$ref: '#/components/responses/Problem'}
+components:
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
+  responses:
+    Problem:
+      description: Request failed. Domain errors include a machine-readable code.
+      content:
+        application/problem+json:
+          schema:
+            type: object
+            properties:
+              status: {type: integer}
+              code: {type: string}
+              detail: {type: string}
+  schemas:
+    Scan:
+      type: object
+      required: [id, project, status, createdAt]
+      properties:
+        id: {type: string, format: uuid}
+        project: {type: string}
+        status: {enum: [QUEUED, RUNNING, COMPLETED, PARTIAL, FAILED]}
+        createdAt: {type: string, format: date-time}
+        finishedAt: {type: [string, 'null'], format: date-time}
+        failure: {type: [string, 'null']}
+    Artifact:
+      type: object
+      required: [groupId, artifactId, version]
+      properties:
+        groupId: {type: string}
+        artifactId: {type: string}
+        version: {type: string}
+        extension: {type: string}
+        classifier: {type: string}
+    Lookup:
+      type: object
+      properties:
+        target: {type: object}
+        checkedAt: {type: string, format: date-time}
+        status: {enum: [COMPLETE, UNAVAILABLE, RATE_LIMITED, INVALID_RESPONSE, INTERRUPTED, UNSUPPORTED]}
+        findings: {type: array, items: {type: object}}
+    Risk:
+      type: object
+      properties:
+        score: {type: integer, minimum: 0, maximum: 100}
+        severityPoints: {type: integer}
+        reachabilityPoints: {type: integer}
+        recommendations: {type: array, items: {type: string}}
+        advisory:
+          type: object
+          properties:
+            id: {type: string}
+            severity: {type: string}
+            cves: {type: array, items: {type: string}}
+            reportedFixes: {type: array, items: {type: string}}
+        finding:
+          type: object
+          properties:
+            classification: {enum: [REACHABLE, UNREACHABLE_WITHIN_ANALYZED_GRAPH, UNKNOWN]}
+            gaps: {type: array, items: {type: string}}
+            shortestPath:
+              type: array
+              items:
+                type: object
+                properties:
+                  owner: {type: string}
+                  name: {type: string}
+                  parameters: {type: array, items: {type: string}}
+    Report:
+      type: object
+      required: [schemaVersion, scanId, project, dependencies, lookups, assessment, partial]
+      properties:
+        schemaVersion: {enum: [1, 2]}
+        scanId: {type: string, format: uuid}
+        project: {type: string}
+        partial: {type: boolean}
+        reusedSources: {type: boolean}
+        dependencies:
+          type: object
+          properties:
+            root: {$ref: '#/components/schemas/Artifact'}
+            nodes: {type: array, items: {$ref: '#/components/schemas/Artifact'}}
+            edges:
+              type: array
+              items:
+                type: object
+                properties:
+                  from: {$ref: '#/components/schemas/Artifact'}
+                  to: {$ref: '#/components/schemas/Artifact'}
+                  scope: {type: string}
+        lookups: {type: array, items: {$ref: '#/components/schemas/Lookup'}}
+        assessment:
+          type: object
+          properties:
+            ranked: {type: array, items: {$ref: '#/components/schemas/Risk'}}
+            incompleteLookups: {type: array, items: {$ref: '#/components/schemas/Lookup'}}
+            diagnostics: {type: array, items: {type: string}}
+        comparison:
+          type: [object, 'null']
+          properties:
+            baseline: {type: string, format: uuid}
+            changes: {type: array, items: {type: object}}
+        policy:
+          type: object
+          properties:
+            passed: {type: boolean}
+            rules: {type: object}
+            violations: {type: array, items: {type: string}}

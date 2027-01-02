@@ -1,0 +1,6 @@
+**
+!target/blastradius.jar
+!target/demo-repository/org/postgresql/postgresql/42.7.4/postgresql-42.7.4.pom
+!target/demo-repository/org/checkerframework/checker-qual/3.42.0/checker-qual-3.42.0.pom
+!demo/projects/jdbc-demo/pom.xml
+!demo/projects/jdbc-demo/src/main/java/demo/Main.java

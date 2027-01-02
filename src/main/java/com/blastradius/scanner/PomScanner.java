@@ -1,110 +1,63 @@
-
 package com.blastradius.scanner;
 
+import com.blastradius.model.DependencyGraph;
 import com.blastradius.model.DependencyInfo;
+import org.apache.maven.model.Model;
+import org.apache.maven.model.building.DefaultModelBuilderFactory;
+import org.apache.maven.model.building.DefaultModelBuildingRequest;
+import org.apache.maven.model.building.ModelBuildingException;
+import org.apache.maven.model.building.ModelBuildingRequest;
 import org.springframework.stereotype.Component;
-import org.w3c.dom.Document;
-import org.w3c.dom.Element;
-import org.w3c.dom.Node;
-import org.w3c.dom.NodeList;
 
-import javax.xml.parsers.DocumentBuilderFactory;
+import java.io.IOException;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.List;
+import java.util.Properties;
 
 @Component
 public class PomScanner {
+    private final Path repository;
 
-    private static final String MAVEN_NAMESPACE =
-            "http://maven.apache.org/POM/4.0.0";
-
-    public List<DependencyInfo> scanDependencies(Path pomPath) {
-
-        List<DependencyInfo> dependencies = new ArrayList<>();
-
-        try {
-            DocumentBuilderFactory factory =
-                    DocumentBuilderFactory.newInstance();
-
-            factory.setNamespaceAware(true);
-
-            factory.setFeature(
-                    "http://apache.org/xml/features/disallow-doctype-decl",
-                    true
-            );
-
-            Document document = factory
-                    .newDocumentBuilder()
-                    .parse(pomPath.toFile());
-
-            NodeList nodes = document
-                    .getElementsByTagNameNS(
-                            MAVEN_NAMESPACE,
-                            "dependency"
-                    );
-
-            for (int i = 0; i < nodes.getLength(); i++) {
-
-                Element dependency = (Element) nodes.item(i);
-
-                String groupId = getDirectChildValue(
-                        dependency, "groupId"
-                );
-
-                String artifactId = getDirectChildValue(
-                        dependency, "artifactId"
-                );
-
-                String version = getDirectChildValue(
-                        dependency, "version"
-                );
-
-                String scope = getDirectChildValue(
-                        dependency, "scope"
-                );
-
-                if (scope == null) {
-                    scope = "compile";
-                }
-
-                dependencies.add(
-                        new DependencyInfo(
-                                groupId,
-                                artifactId,
-                                version,
-                                scope
-                        )
-                );
-            }
-
-        } catch (Exception e) {
-            throw new RuntimeException(
-                    "Failed to scan Maven pom.xml", e
-            );
-        }
-
-        return dependencies;
+    public PomScanner() {
+        this(Path.of(System.getProperty("user.home"), ".m2", "repository"));
     }
 
-    private String getDirectChildValue(
-            Element parent, String tagName) {
+    public PomScanner(Path repository) {
+        this.repository = repository.toAbsolutePath().normalize();
+    }
 
-        NodeList children = parent.getChildNodes();
+    public List<DependencyInfo> scanDependencies(Path pom) {
+        return scanDependencies(pom, pom.toAbsolutePath().getParent());
+    }
 
-        for (int i = 0; i < children.getLength(); i++) {
+    public List<DependencyInfo> scanDependencies(Path pom, Path projectRoot) {
+        return effectiveModel(pom, projectRoot).getDependencies().stream()
+                .map(d -> new DependencyInfo(d.getGroupId(), d.getArtifactId(),
+                        d.getVersion(), d.getScope()))
+                .toList();
+    }
 
-            Node node = children.item(i);
+    public DependencyGraph scanGraph(Path pom) {
+        return scanGraph(pom, pom.toAbsolutePath().getParent());
+    }
 
-            if (node instanceof Element element
-                    && MAVEN_NAMESPACE.equals(
-                    element.getNamespaceURI())
-                    && tagName.equals(element.getLocalName())) {
+    public DependencyGraph scanGraph(Path pom, Path projectRoot) {
+        return new MavenGraphCollector(repository).collect(effectiveModel(pom, projectRoot));
+    }
 
-                return element.getTextContent().trim();
-            }
+    private Model effectiveModel(Path pom, Path projectRoot) {
+        try {
+            var platform = new Properties();
+            platform.setProperty("java.version", System.getProperty("java.version"));
+            var request = new DefaultModelBuildingRequest()
+                    .setSystemProperties(platform)
+                    .setModelSource(new SafePom(pom, projectRoot))
+                    .setModelResolver(new OfflineModels(repository))
+                    .setValidationLevel(ModelBuildingRequest.VALIDATION_LEVEL_MAVEN_3_0)
+                    .setProcessPlugins(false);
+            return new DefaultModelBuilderFactory().newInstance().build(request).getEffectiveModel();
+        } catch (IOException | ModelBuildingException e) {
+            throw new IllegalArgumentException("Cannot build effective Maven model for " + pom, e);
         }
-
-        return null;
     }
 }

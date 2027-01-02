@@ -1,0 +1,38 @@
+name: BlastRadius policy
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      allow_osv:
+        description: Send Maven dependency coordinates to OSV
+        type: boolean
+        required: true
+        default: false
+permissions:
+  contents: read
+jobs:
+  scan:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'workflow_dispatch' && inputs.allow_osv) ||
+       (github.event_name == 'push' && vars.BLASTRADIUS_ALLOW_OSV == 'true'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Build and test the trusted scanner
+        run: ./mvnw -B test
+      - name: Check this revision against the configured policy
+        env:
+          BLASTRADIUS_ALLOW_OSV: 'true'
+          BLASTRADIUS_POLICY_FAILATSCORE: ${{ vars.BLASTRADIUS_FAIL_AT_SCORE || '85' }}
+          BLASTRADIUS_POLICY_FAILREACHABLE: ${{ vars.BLASTRADIUS_FAIL_REACHABLE || 'true' }}
+          BLASTRADIUS_POLICY_FAILPARTIAL: ${{ vars.BLASTRADIUS_FAIL_PARTIAL || 'true' }}
+        run: ./mvnw -B -o -Dtest=PolicyGateIT test
